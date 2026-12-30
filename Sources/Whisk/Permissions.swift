@@ -10,8 +10,10 @@ final class PermissionState: ObservableObject {
     var allGranted: Bool { accessibility && screenRecording }
 
     func refresh() {
-        accessibility = AXIsProcessTrusted()
-        screenRecording = CGPreflightScreenCaptureAccess()
+        // Assigning notifies every view even when nothing changed, and this runs every second.
+        let ax = AXIsProcessTrusted(), sr = CGPreflightScreenCaptureAccess()
+        if ax != accessibility { accessibility = ax }
+        if sr != screenRecording { screenRecording = sr }
     }
 
     func requestAccessibility() {

@@ -10,7 +10,7 @@ struct TileActions {
 
 /// Picks the classic or the experimental Liquid Glass presentation based on the preference.
 struct SwitcherView: View {
-    @ObservedObject var model: SwitcherModel
+    let model: SwitcherModel
     @ObservedObject var settings = Settings.shared
     let actions: TileActions
     var body: some View {
@@ -55,8 +55,10 @@ struct ClassicSwitcherView: View {
                 HStack(spacing: Layout.gap) {
                     ForEach(row, id: \.self) { index in
                         if model.windows.indices.contains(index) {
-                            TileView(window: model.windows[index], model: model, index: index,
+                            TileView(window: model.windows[index], windowID: ObjectIdentifier(model.windows[index]), tile: model.tileSize(model.windows[index]),
+                                     thumb: model.thumbSize(model.windows[index]), index: index,
                                      selected: index == model.selected, actions: actions)
+                                .equatable()
                                 .id(model.windows[index].id)
                         }
                     }
@@ -102,8 +104,10 @@ struct LiquidSwitcherView: View {
                 HStack(spacing: Layout.gap) {
                     ForEach(row, id: \.self) { index in
                         if model.windows.indices.contains(index) {
-                            TileView(window: model.windows[index], model: model, index: index,
+                            TileView(window: model.windows[index], windowID: ObjectIdentifier(model.windows[index]), tile: model.tileSize(model.windows[index]),
+                                     thumb: model.thumbSize(model.windows[index]), index: index,
                                      selected: index == model.selected, actions: actions, liquid: true)
+                                .equatable()
                                 .id(model.windows[index].id)
                         }
                     }
@@ -138,13 +142,6 @@ struct LiquidSelectionLayer: View {
     }
 }
 
-/// Light catching the edge of the glass: bright where it faces the light, fading through the middle.
-private func glassRim(opacity: Double = 1) -> LinearGradient {
-    LinearGradient(colors: [Color.white.opacity(0.70 * opacity), Color.white.opacity(0.06 * opacity),
-                            Color.white.opacity(0.28 * opacity), Color.white.opacity(0.55 * opacity)],
-                   startPoint: .topLeading, endPoint: .bottomTrailing)
-}
-
 /// Tint of the liquid selection: a faint cool white, like light through water. It deliberately ignores the
 /// user's macOS accent colour (which made the selection green on some Macs).
 enum LiquidTint {
@@ -164,13 +161,8 @@ struct LiquidPanelBackground: View {
                 Color.clear.glassEffect(.clear.tint(Color.black.opacity(0.03 + 0.03 * frost)), in: .rect(cornerRadius: LiquidMetrics.panelCorner))
             }
             shape.fill(.ultraThinMaterial).opacity(0.85 * frost)
-            // Rim light and edge glow. These are big gradients; drawn by SwiftUI's default renderer they are
-            // shaded on the CPU and repainted on every animation frame, so they go through the GPU instead.
-            ZStack {
-                shape.strokeBorder(glassRim(opacity: 1.0 - 0.35 * frost), lineWidth: 1.3)
-                shape.strokeBorder(Color.white.opacity(0.16 * (1 - frost) + 0.06), lineWidth: 5).blur(radius: 5).mask(shape)
-            }
-            .drawingGroup()
+            GlassRim(corner: LiquidMetrics.panelCorner, lineWidth: 1.3, opacity: 1.0 - 0.35 * frost)
+            GlassEdgeGlow().opacity(0.16 * (1 - frost) + 0.06)
         }
     }
 }
@@ -188,11 +180,9 @@ struct LiquidSelectionShape: View {
                 shape.fill(.thinMaterial)
             }
             shape.fill(.thinMaterial).opacity(0.4 * frost)
-            ZStack {
-                shape.fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.0)], startPoint: .top, endPoint: .center))
-                shape.strokeBorder(glassRim(), lineWidth: 1.5)
-            }
-            .drawingGroup()
+            LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.0)], startPoint: .top, endPoint: .center)
+                .clipShape(shape)
+            GlassRim(corner: LiquidMetrics.selectionCorner, lineWidth: 1.5)
         }
         .shadow(color: LiquidTint.water.opacity(0.30), radius: 14, y: 5)
     }
@@ -200,10 +190,19 @@ struct LiquidSelectionShape: View {
 
 // MARK: - Tile
 
-struct TileView: View {
+/// Equatable so that moving the selection redraws only the two tiles it touches instead of every tile. The actions
+/// always do the same thing, so they don't take part in the comparison.
+struct TileView: View, Equatable {
+    nonisolated static func == (a: TileView, b: TileView) -> Bool {
+        a.windowID == b.windowID && a.tile == b.tile && a.thumb == b.thumb && a.index == b.index
+            && a.selected == b.selected && a.liquid == b.liquid
+    }
+
     @ObservedObject var window: WindowInfo
+    let windowID: ObjectIdentifier
     @ObservedObject var settings = Settings.shared
-    let model: SwitcherModel
+    let tile: CGSize
+    let thumb: CGSize
     let index: Int
     let selected: Bool
     let actions: TileActions
@@ -211,8 +210,6 @@ struct TileView: View {
     @State private var hovering = false
 
     var body: some View {
-        let tile = model.tileSize(window)
-        let thumb = model.thumbSize(window)
         VStack(spacing: 8) {
             if settings.showThumbnails {
                 thumbnail(thumb)

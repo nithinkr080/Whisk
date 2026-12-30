@@ -35,6 +35,9 @@ final class SwitcherController {
     private var showTimer: Timer?
     private var watchdog: Timer?
     private var mouseAtShow = NSEvent.mouseLocation
+    private var trim: DispatchWorkItem?
+    /// Developer aids open the switcher with no key held: never end the session by itself and never focus anything.
+    var isDebugSession = false
 
     private let backdrop = NSVisualEffectView()
 
@@ -88,6 +91,7 @@ final class SwitcherController {
         model.windows = list
         model.selected = list.count > 1 ? (reverse ? list.count - 1 : 1) : 0
         isActive = true
+        trim?.cancel()
         debugLog("begin: \(list.count) windows")
 
         let delay = Settings.shared.showDelay
@@ -109,7 +113,9 @@ final class SwitcherController {
     /// session stuck open swallowing keys: notice the modifier is no longer held and finish the switch.
     private func startWatchdog() {
         watchdog?.invalidate()
-        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+        if isDebugSession { return }
+        // 0.1 s: under Secure Keyboard Entry this is the only way the release of the modifier is noticed.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isActive else { return }
                 let held = CGEventSource.flagsState(.combinedSessionState)
@@ -127,7 +133,7 @@ final class SwitcherController {
         guard isActive else { return }
         let target = model.windows.indices.contains(model.selected) ? model.windows[model.selected] : nil
         end()
-        if let target { WindowActions.focus(target) }
+        if let target, !isDebugSession { WindowActions.focus(target) }
     }
 
     func cancel() { end() }
@@ -142,6 +148,16 @@ final class SwitcherController {
         isActive = false
         model.rows = []       // clear the layout together with the windows it indexes
         model.windows = []
+        scheduleTrim()
+    }
+
+    /// Opening the switcher needs a burst of memory for window pictures. Once it has been closed for a moment, hand
+    /// the freed part back to macOS instead of sitting on it.
+    private func scheduleTrim() {
+        trim?.cancel()
+        let work = DispatchWorkItem { malloc_zone_pressure_relief(nil, 0) }
+        trim = work
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4, execute: work)
     }
 
     // MARK: Navigation
@@ -221,7 +237,7 @@ final class SwitcherController {
     // MARK: Panel
 
     private func showPanel(loadThumbnails: Bool = true) {
-        guard isActive else { return }
+        guard isActive, !NSScreen.screens.isEmpty else { return }
         // Already up? Only skip when the window server really has it on screen; otherwise bring it back.
         if panelVisible, panel.isVisible { return }
         panel.appearance = Settings.shared.theme.appearance
@@ -234,6 +250,7 @@ final class SwitcherController {
         debugLog("panel shown on \(targetScreen.localizedName)")
         verifyPanelOnScreen()
         guard loadThumbnails, !PerfFlags.noThumbCapture else { return }
+        guard Settings.shared.showThumbnails else { ThumbnailService.shared.clear(); return }
         let backing = targetScreen.backingScaleFactor
         ThumbnailService.shared.apply(to: model.windows, pixelHeight: Settings.shared.tileSize.thumbHeight * model.scale * backing)
     }
@@ -293,17 +310,18 @@ final class SwitcherController {
     }
 
     private func logPanelState() {
-        guard UserDefaults.standard.bool(forKey: "debugLog") else { return }
+        guard debugLogEnabled else { return }
         let cid = CGSMainConnectionID()
         let wid = panel.windowNumber
         let spaces = CGSCopySpacesForWindows(cid, 7, [wid] as CFArray) as? [Int] ?? []
         debugLog("panel state: wid=\(wid) frame=\(panel.frame) visible=\(panel.isVisible) occlusion=\(panel.occlusionState.rawValue) screen=\(panel.screen?.localizedName ?? "none") windowSpaces=\(spaces) activeSpace=\(CGSGetActiveSpace(cid)) mouse=\(NSEvent.mouseLocation) appHidden=\(NSApp.isHidden) policy=\(NSApp.activationPolicy().rawValue)")
-        if let cg = ThumbnailService.captureWindowList(CGWindowID(wid)) {
-            let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Whisk-panel.png")
-            try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: url)
-            debugLog("panel snapshot saved: \(cg.width)x\(cg.height)")
-        } else {
-            debugLog("panel snapshot failed")
+        DispatchQueue.global(qos: .utility).async {
+            autoreleasepool {
+                guard let cg = ThumbnailService.captureWindowList(CGWindowID(wid)) else { debugLog("panel snapshot failed"); return }
+                let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Whisk-panel.png")
+                try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: url)
+                debugLog("panel snapshot saved: \(cg.width)x\(cg.height)")
+            }
         }
     }
 

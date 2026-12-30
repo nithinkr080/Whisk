@@ -11,7 +11,10 @@ final class SwitcherModel: ObservableObject {
 
     private var settings: Settings { Settings.shared }
 
-    func thumbSize(_ w: WindowInfo) -> CGSize {
+    func thumbSize(_ w: WindowInfo) -> CGSize { thumbSize(w, scale: scale) }
+    func tileSize(_ w: WindowInfo) -> CGSize { tileSize(w, scale: scale) }
+
+    private func thumbSize(_ w: WindowInfo, scale: CGFloat) -> CGSize {
         if settings.showThumbnails {
             let h = settings.tileSize.thumbHeight * scale
             let aspect = w.bounds.width > 20 && w.bounds.height > 20 ? w.bounds.width / w.bounds.height : 1.6
@@ -20,8 +23,8 @@ final class SwitcherModel: ObservableObject {
         return CGSize(width: (118 * scale).rounded(), height: (64 * scale).rounded())
     }
 
-    func tileSize(_ w: WindowInfo) -> CGSize {
-        let t = thumbSize(w)
+    private func tileSize(_ w: WindowInfo, scale: CGFloat) -> CGSize {
+        let t = thumbSize(w, scale: scale)
         let title: CGFloat = settings.showTitles ? (settings.showThumbnails ? 26 : 36) : 0
         return CGSize(width: t.width + Layout.tilePad * 2, height: t.height + title + Layout.tilePad * 2)
     }
@@ -31,21 +34,24 @@ final class SwitcherModel: ObservableObject {
         let contentWidth = maxWidth - Layout.pad * 2
         var s: CGFloat = 1
         var size = CGSize.zero
+        var flowed = [[Int]]()
         while true {
-            scale = s
-            rows = flow(maxRowWidth: contentWidth)
-            size = measure()
+            flowed = flow(maxRowWidth: contentWidth, scale: s)
+            size = measure(flowed, scale: s)
             if size.height <= maxHeight || s <= 0.5 { break }
             s -= 0.05
         }
+        // Publish only the final result, and only what changed: every assignment makes the whole grid update.
         needsScroll = size.height > maxHeight
+        if scale != s { scale = s }
+        if rows != flowed { rows = flowed }
         return CGSize(width: min(size.width, maxWidth), height: min(size.height, maxHeight))
     }
 
-    private func flow(maxRowWidth: CGFloat) -> [[Int]] {
+    private func flow(maxRowWidth: CGFloat, scale: CGFloat) -> [[Int]] {
         var result = [[Int]](), row = [Int](), used: CGFloat = 0
         for (i, w) in windows.enumerated() {
-            let tw = tileSize(w).width
+            let tw = tileSize(w, scale: scale).width
             if !row.isEmpty, used + Layout.gap + tw > maxRowWidth {
                 result.append(row); row = []; used = 0
             }
@@ -56,12 +62,12 @@ final class SwitcherModel: ObservableObject {
         return result
     }
 
-    private func measure() -> CGSize {
+    private func measure(_ rows: [[Int]], scale: CGFloat) -> CGSize {
         var width: CGFloat = 0, height: CGFloat = 0
         for row in rows {
-            let rowWidth = row.reduce(CGFloat(0)) { $0 + tileSize(windows[$1]).width } + CGFloat(row.count - 1) * Layout.gap
+            let rowWidth = row.reduce(CGFloat(0)) { $0 + tileSize(windows[$1], scale: scale).width } + CGFloat(row.count - 1) * Layout.gap
             width = max(width, rowWidth)
-            height += row.map { tileSize(windows[$0]).height }.max() ?? 0
+            height += row.map { tileSize(windows[$0], scale: scale).height }.max() ?? 0
         }
         height += CGFloat(max(0, rows.count - 1)) * Layout.gap
         return CGSize(width: width + Layout.pad * 2, height: height + Layout.pad * 2)

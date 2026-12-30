@@ -292,3 +292,95 @@ func debugProbeTimes(report: String) {
     }
     try? out.write(toFile: report, atomically: true, encoding: .utf8)
 }
+
+/// Current and peak physical footprint (what Activity Monitor calls "Memory"), in MB.
+func memoryFootprintMB() -> (now: Double, peak: Double) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    guard kr == KERN_SUCCESS else { return (0, 0) }
+    return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
+}
+
+private func cpuSeconds() -> Double {
+    var u = rusage()
+    getrusage(RUSAGE_SELF, &u)
+    return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+}
+
+/// Developer aid: `Whisk --bench <report> [ui]` times the window list and thumbnail capture on the real windows
+/// without focusing or changing anything. With `ui` it also opens and cancels the switcher a few times and
+/// reports CPU time, frame pacing and memory.
+@MainActor
+func debugBench(report path: String, flags: [String]) {
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)   // same as the running app
+    func wait(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+    func stats(_ v: [Double]) -> String {
+        let s = v.sorted()
+        return String(format: "median %.1f ms | p90 %.1f ms | worst %.1f ms", s[s.count / 2], s[Int(Double(s.count - 1) * 0.9)], s[s.count - 1])
+    }
+    var out = [String]()
+    var times = [Double](), list = [WindowInfo]()
+    let quick = flags.contains("quick")
+    for _ in 0..<(quick ? 3 : 25) {
+        let t = CACurrentMediaTime()
+        list = WindowProvider.windows(mode: .allApps)
+        times.append((CACurrentMediaTime() - t) * 1000)
+        wait(0.03)
+    }
+    out.append("window list (\(list.count) windows, \(list.filter { $0.axWindow != nil }.count) with accessibility): \(stats(times))")
+
+    var c0 = cpuSeconds()
+    let t0 = CACurrentMediaTime()
+    ThumbnailService.shared.apply(to: list, pixelHeight: 280)
+    while list.contains(where: { $0.thumbnail == nil }), CACurrentMediaTime() - t0 < 6 { wait(0.002) }
+    out.append(String(format: "thumbnails: %d/%d in %.0f ms, %.0f ms CPU", list.filter { $0.thumbnail != nil }.count, list.count,
+                      (CACurrentMediaTime() - t0) * 1000, (cpuSeconds() - c0) * 1000))
+    list = []
+    wait(0.5)
+
+    if flags.contains("ui") {
+        let controller = SwitcherController.shared
+        let ticker = FrameTicker()
+        c0 = cpuSeconds()
+        var gaps = [Double]()
+        for _ in 0..<(quick ? 2 : 5) {
+            guard controller.begin(mode: .allApps, reverse: false) else { break }
+            controller.advance(1)
+            guard let link = controller.debugPanelView?.displayLink(target: ticker, selector: #selector(FrameTicker.tick(_:))) else { break }
+            link.add(to: .main, forMode: .common)
+            wait(0.15)
+            ticker.stamps.removeAll()
+            for _ in 0..<6 { controller.advance(1); wait(0.22) }
+            gaps += zip(ticker.stamps.dropFirst(), ticker.stamps).map { ($0 - $1) * 1000 }
+            link.invalidate()
+            controller.cancel()
+            wait(0.4)
+        }
+        out.append(String(format: "switcher sessions: %.0f ms CPU", (cpuSeconds() - c0) * 1000))
+        if !gaps.isEmpty { out.append("frame gaps (\(gaps.count)): \(stats(gaps)) | over 12.5 ms: \(gaps.filter { $0 > 12.5 }.count)") }
+        wait(flags.contains("settle") ? 12 : quick ? 0.5 : 3)
+    }
+    if flags.contains("prefs") {
+        let before = memoryFootprintMB().now
+        var window: NSWindow? = makePreferencesWindow()
+        window?.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        PrefsNavigation.shared.tab = .appearance
+        window?.orderBack(nil)
+        wait(4)
+        let open = memoryFootprintMB().now
+        window?.close()
+        if !flags.contains("keep") { window?.contentViewController = nil; window = nil }
+        wait(2)
+        malloc_zone_pressure_relief(nil, 0)
+        let c = cpuSeconds()
+        wait(8)
+        out.append(String(format: "preferences: %.1f MB before, %.1f MB open, %.1f MB after closing; %.0f ms CPU in 8 s while closed",
+                          before, open, memoryFootprintMB().now, (cpuSeconds() - c) * 1000))
+    }
+    let m = memoryFootprintMB()
+    out.append(String(format: "memory: %.1f MB now, %.1f MB peak", m.now, m.peak))
+    try? (out.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+}

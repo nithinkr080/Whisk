@@ -44,6 +44,9 @@ func SLPSPostEventRecordTo(_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ b
 @_silgen_name("CGSSetSymbolicHotKeyEnabled")
 func CGSSetSymbolicHotKeyEnabled(_ hotKey: Int32, _ enabled: Bool) -> CGError
 
+@_silgen_name("CGSIsSymbolicHotKeyEnabled")
+func CGSIsSymbolicHotKeyEnabled(_ hotKey: Int32) -> Bool
+
 // Spaces (virtual desktops, including fullscreen apps, which each get their own Space)
 @_silgen_name("CGSMainConnectionID")
 func CGSMainConnectionID() -> Int32

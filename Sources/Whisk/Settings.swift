@@ -67,25 +67,28 @@ enum ScreenFilter: String, CaseIterable, Identifiable {
 final class Settings: ObservableObject {
     static let shared = Settings()
     private let d = UserDefaults.standard
+    /// Off for the developer aids, so trying out a look never changes the user's own preferences.
+    static var persists = true
+    private func save(_ value: Any, _ key: String) { if Self.persists { d.set(value, forKey: key) } }
 
-    @Published var triggerModifier: TriggerModifier { didSet { d.set(triggerModifier.rawValue, forKey: "triggerModifier") } }
-    @Published var tileSize: TileSize { didSet { d.set(tileSize.rawValue, forKey: "tileSize") } }
-    @Published var theme: ThemeChoice { didSet { d.set(theme.rawValue, forKey: "theme") } }
-    @Published var screenFilter: ScreenFilter { didSet { d.set(screenFilter.rawValue, forKey: "screenFilter") } }
-    @Published var showThumbnails: Bool { didSet { d.set(showThumbnails, forKey: "showThumbnails") } }
-    @Published var showTitles: Bool { didSet { d.set(showTitles, forKey: "showTitles") } }
+    @Published var triggerModifier: TriggerModifier { didSet { save(triggerModifier.rawValue, "triggerModifier") } }
+    @Published var tileSize: TileSize { didSet { save(tileSize.rawValue, "tileSize") } }
+    @Published var theme: ThemeChoice { didSet { save(theme.rawValue, "theme") } }
+    @Published var screenFilter: ScreenFilter { didSet { save(screenFilter.rawValue, "screenFilter") } }
+    @Published var showThumbnails: Bool { didSet { save(showThumbnails, "showThumbnails") } }
+    @Published var showTitles: Bool { didSet { save(showTitles, "showTitles") } }
     /// Experimental: Liquid Glass panel with a fluid selection that flows from window to window.
-    @Published var liquidGlass: Bool { didSet { d.set(liquidGlass, forKey: "liquidGlass") } }
+    @Published var liquidGlass: Bool { didSet { save(liquidGlass, "liquidGlass") } }
     /// Liquid Glass frostedness: 0 = crystal clear, 1 = heavily frosted.
-    @Published var glassFrost: Double { didSet { d.set(glassFrost, forKey: "glassFrost") } }
-    @Published var showMinimized: Bool { didSet { d.set(showMinimized, forKey: "showMinimized") } }
-    @Published var showHiddenApps: Bool { didSet { d.set(showHiddenApps, forKey: "showHiddenApps") } }
-    @Published var showFullscreen: Bool { didSet { d.set(showFullscreen, forKey: "showFullscreen") } }
-    @Published var showOtherSpaces: Bool { didSet { d.set(showOtherSpaces, forKey: "showOtherSpaces") } }
-    @Published var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
+    @Published var glassFrost: Double { didSet { save(glassFrost, "glassFrost") } }
+    @Published var showMinimized: Bool { didSet { save(showMinimized, "showMinimized") } }
+    @Published var showHiddenApps: Bool { didSet { save(showHiddenApps, "showHiddenApps") } }
+    @Published var showFullscreen: Bool { didSet { save(showFullscreen, "showFullscreen") } }
+    @Published var showOtherSpaces: Bool { didSet { save(showOtherSpaces, "showOtherSpaces") } }
+    @Published var showMenuBarIcon: Bool { didSet { save(showMenuBarIcon, "showMenuBarIcon") } }
     /// Seconds to wait before the panel appears. A quick tap switches without showing it.
-    @Published var showDelay: Double { didSet { d.set(showDelay, forKey: "showDelay") } }
-    @Published var excludedBundleIDs: [String] { didSet { d.set(excludedBundleIDs, forKey: "excludedBundleIDs") } }
+    @Published var showDelay: Double { didSet { save(showDelay, "showDelay") } }
+    @Published var excludedBundleIDs: [String] { didSet { save(excludedBundleIDs, "excludedBundleIDs") } }
 
     @Published var launchAtLogin: Bool {
         didSet {

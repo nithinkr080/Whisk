@@ -2,6 +2,11 @@ import AppKit
 
 MainActor.assumeIsolated {
     let args = CommandLine.arguments
+    if args.contains(where: { ["--preview", "--prefs-shot", "--liquid-shot", "--liquid-perf", "--real-perf", "--bench"].contains($0) }) {
+        Settings.persists = false
+        // Not for the offscreen render: creating the panel first changes how materials are drawn there.
+        if !args.contains("--preview") { SwitcherController.shared.isDebugSession = true }
+    }
     if let i = args.firstIndex(of: "--preview"), args.count > i + 1 {
         _ = NSApplication.shared
         renderSwitcherPreview(path: args[i + 1], dark: !args.contains("light"),
@@ -42,6 +47,11 @@ MainActor.assumeIsolated {
     if let i = args.firstIndex(of: "--probe-time"), args.count > i + 1 {
         _ = NSApplication.shared
         debugProbeTimes(report: args[i + 1])
+        exit(0)
+    }
+    if let i = args.firstIndex(of: "--bench"), args.count > i + 1 {
+        _ = NSApplication.shared
+        debugBench(report: args[i + 1], flags: Array(args.dropFirst(i + 2)))
         exit(0)
     }
     if args.contains("--list") || args.contains("--focus") {
